@@ -11,6 +11,7 @@ type Doc struct {
 	m        *model
 	document [][]*Term
 	input    string
+	partial  bool // true when created by Detached() from a subset of sentences
 
 	// full caches All()'s ranges and term slices; edits reset it.
 	full *fullCache
@@ -22,8 +23,7 @@ type fullCache struct {
 	used []pointer
 }
 
-// New tokenises and tags text exactly as compromise's default nlp(text) does
-// (minus the chunker and term ids, which no tag depends on).
+// New tokenises, tags, and chunks text exactly as compromise's default nlp(text) does.
 func New(text string) *Doc {
 	m := getModel()
 	d := &Doc{m: m, document: fromString(text, m), input: text}
@@ -45,6 +45,7 @@ func New(text string) *Doc {
 	m.preTagger(doc)
 	m.contractionsTwo(doc)
 	m.postTagger(doc)
+	m.chunks(doc)
 	return d
 }
 
@@ -71,6 +72,9 @@ func (d *Doc) Text() string {
 	}
 	return b.String()
 }
+
+// ComputeOffsets computes each term's UTF-16 start offset (compute('offset')).
+func (d *Doc) ComputeOffsets() { d.computeOffsets() }
 
 // computeOffsets is compute('offset'): each term's UTF-16 start.
 func (d *Doc) computeOffsets() {
@@ -330,9 +334,15 @@ func (v *View) SplitBefore(pattern string, group ...string) *View {
 	return v.update(res)
 }
 
-// SplitAfter is view.splitAfter(pattern).
-func (v *View) SplitAfter(pattern string) *View {
-	all := v.splitter(v.Match(pattern))
+// SplitAfter is view.splitAfter(pattern[, group]).
+func (v *View) SplitAfter(pattern string, group ...string) *View {
+	var m *View
+	if len(group) > 0 {
+		m = v.MatchGroup(pattern, group[0])
+	} else {
+		m = v.Match(pattern)
+	}
+	all := v.splitter(m)
 	var res []pointer
 	for _, o := range all {
 		res = appendPtr(res, o.passthrough)
@@ -356,6 +366,46 @@ func (v *View) Not(m *View) *View {
 		res = appendPtr(res, o.after)
 	}
 	return v.update(res)
+}
+
+// NotPattern is view.not(pattern).
+func (v *View) NotPattern(pattern string) *View {
+	return v.Not(v.Match(pattern))
+}
+
+// If is view.if(pattern): keeps only ranges that match pattern.
+func (v *View) If(pattern string) *View {
+	regs := v.parse(pattern)
+	var res []pointer
+	for _, p := range v.ptrs {
+		sub := v.update([]pointer{p})
+		if len(sub.runOn(regs, "", false, true)) > 0 {
+			res = append(res, p)
+		}
+	}
+	return v.update(res)
+}
+
+// Last returns a view of the last range (view.last()).
+func (v *View) Last() *View {
+	if len(v.ptrs) == 0 {
+		return v.update(nil)
+	}
+	return v.update([]pointer{v.ptrs[len(v.ptrs)-1]})
+}
+
+// WordCount returns the total number of non-empty terms across the view.
+func (v *View) WordCount() int {
+	docs, _ := v.docs()
+	n := 0
+	for _, terms := range docs {
+		for _, t := range terms {
+			if t.Text != "" || t.Implicit != "" {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // --- output -----------------------------------------------------------------
@@ -385,6 +435,42 @@ type Span struct {
 	// ByteStart and ByteEnd index the Go string.
 	ByteStart, ByteEnd int
 	Terms              []*Term
+}
+
+// JSONEntry matches one element of view.json({ offset: true, text: true, terms: { offset: true, text: true, tags: true } }).
+type JSONEntry struct {
+	Text   string
+	Start  int // UTF-16 code-unit offset of terms[0]
+	Length int // UTF-16 code-unit length of Text
+	Terms  []*Term
+}
+
+// JSONEntries returns each range's text, UTF-16 offset (start + length of trimmed text),
+// and terms, matching compromise's view.json({ offset: true, text: true, terms: ... }).
+func (v *View) JSONEntries() []JSONEntry {
+	v.doc.computeOffsets()
+	docs, _ := v.docs()
+	out := make([]JSONEntry, 0, len(docs))
+	for _, terms := range docs {
+		var b strings.Builder
+		for _, t := range terms {
+			word := t.Text
+			if word == "" {
+				word = t.Normal
+			}
+			b.WriteString(t.Pre)
+			b.WriteString(word)
+			b.WriteString(t.Post)
+		}
+		txt := jsTrim(b.String())
+		out = append(out, JSONEntry{
+			Text:   txt,
+			Start:  terms[0].start,
+			Length: jsLen(txt),
+			Terms:  terms,
+		})
+	}
+	return out
 }
 
 // Spans returns each range's offsets, measured like compromise's
@@ -428,15 +514,15 @@ func replaceFirst(re *regexp.Regexp, s, repl string) string {
 	return s[:loc[0]] + repl + s[loc[1]:]
 }
 
-// textForm is textFromDoc for the 'reduced' (root), 'machine' and 'text' formats.
+// textForm is textFromDoc for the 'reduced' (root), 'machine', 'normal' and 'text' formats.
 func (v *View) textForm(form string) string {
 	docs, used := v.docs()
 	if len(docs) == 0 {
 		return ""
 	}
-	some := form == "root" || form == "machine"
-	keepSpace := !some // root/machine set keepSpace false
-	if form == "text" && !v.isFull() {
+	some := form == "root" || form == "machine" || form == "normal"
+	keepSpace := form != "root" && form != "machine"
+	if (form == "text" || form == "normal") && !v.isFull() {
 		keepSpace = false
 	}
 	keepEndPunct := true
@@ -479,7 +565,7 @@ func (v *View) textForm(form string) string {
 					word = t.Normal
 				}
 			}
-			if some && t.Implicit != "" {
+			if (form == "root" || form == "machine") && t.Implicit != "" {
 				if post == "" || !strings.Contains(post, " ") {
 					post += " "
 				}
@@ -507,6 +593,9 @@ func (v *View) textForm(form string) string {
 }
 
 func (v *View) isFull() bool {
+	if v.doc.partial {
+		return false
+	}
 	if len(v.ptrs) != len(v.doc.document) {
 		return false
 	}
@@ -548,5 +637,6 @@ func (v *View) Detached() *View {
 		}
 		ptrs = append(ptrs, pointer{n, p[1], p[2]})
 	}
+	nd.partial = d.partial || len(nd.document) < len(d.document)
 	return &View{doc: nd, ptrs: ptrs}
 }
