@@ -28,6 +28,12 @@ type Term struct {
 	start int
 }
 
+// OffsetStart returns the term's UTF-16 offset into the input (after ComputeOffsets).
+func (t *Term) OffsetStart() int { return t.start }
+
+// OffsetLength returns the term's UTF-16 text length (term.text.length in JS).
+func (t *Term) OffsetLength() int { return jsLen(t.Text) }
+
 // machineOrNormal is `term.machine || term.normal`.
 func (t *Term) machineOrNormal() string {
 	if t.Machine != "" {

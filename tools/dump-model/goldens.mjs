@@ -100,11 +100,20 @@ for (const text of docs) {
     t.text, t.pre, t.post, t.normal || '', t.implicit || '', t.machine || '', t.offset.start, t.tags,
   ]))
   const values = nlp(text).values()
+  const verbEntries = nlp(text).verbs().json({ offset: true, text: true, terms: { offset: true, text: true } })
+  const verbs = verbEntries.map(entry => {
+    const terms = entry.terms
+    if (!terms?.length) return [-1, -1, entry.verb?.infinitive ?? '']
+    const a = terms[0].offset
+    const b = terms[terms.length - 1].offset
+    return [a.start, b.start + b.length, entry.verb?.infinitive ?? '']
+  })
   const row = {
     text,
     sentences,
     values: values.out('array'),
     toNumber: nlp(text).values().toNumber().out('array'),
+    verbs,
     llm: noLlmSpeak(text),
     nthings: noNThings(text),
     nthingsFixed: noNThingsFixed(text),

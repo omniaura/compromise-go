@@ -36,12 +36,36 @@ func (t *Term) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(raw[7], &t.Tags)
 }
 
+// Verb is [start, end, infinitive].
+type Verb struct {
+	Start, End int
+	Infinitive string
+}
+
+func (v *Verb) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if len(raw) != 3 {
+		return fmt.Errorf("golden verb has %d fields", len(raw))
+	}
+	if err := json.Unmarshal(raw[0], &v.Start); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw[1], &v.End); err != nil {
+		return err
+	}
+	return json.Unmarshal(raw[2], &v.Infinitive)
+}
+
 // Row is one corpus document and what JS compromise made of it.
 type Row struct {
 	Text      string   `json:"text"`
 	Sentences [][]Term `json:"sentences"`
 	Values    []string `json:"values"`
 	ToNumber  []string `json:"toNumber"`
+	Verbs     []Verb   `json:"verbs"`
 	LLM       [][2]int `json:"llm"`
 	NThings   [][2]int `json:"nthings"`
 	// NThingsFixed is the corrected no-n-things (see goldens.mjs).

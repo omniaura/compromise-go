@@ -72,6 +72,26 @@ type neighbourModel struct {
 	RightWords [][2]string `json:"rightWords"`
 }
 
+type suffixModel struct {
+	Ex   map[string]string `json:"ex"`
+	Same []string          `json:"same"`
+	Fwd  map[string]string `json:"fwd"`
+	Both map[string]string `json:"both"`
+}
+
+type verbModels struct {
+	FromPast       suffixModel `json:"fromPast"`
+	FromPresent    suffixModel `json:"fromPresent"`
+	FromGerund     suffixModel `json:"fromGerund"`
+	FromParticiple suffixModel `json:"fromParticiple"`
+}
+
+type rawNet struct {
+	Matches []netMatchJSON    `json:"matches"`
+	Hooks   []json.RawMessage `json:"hooks"`
+	Always  []int             `json:"always"`
+}
+
 type rawModel struct {
 	Version string `json:"version"`
 	One     struct {
@@ -102,12 +122,10 @@ type rawModel struct {
 		PrefixPatterns []map[string]string      `json:"prefixPatterns"`
 		OrgWords       []string                 `json:"orgWords"`
 		PlaceWords     []string                 `json:"placeWords"`
+		VerbModels     verbModels               `json:"verbModels"`
 	} `json:"two"`
-	Net struct {
-		Matches []netMatchJSON    `json:"matches"`
-		Hooks   []json.RawMessage `json:"hooks"`
-		Always  []int             `json:"always"`
-	} `json:"net"`
+	Net        rawNet `json:"net"`
+	ChunkerNet rawNet `json:"chunkerNet"`
 }
 
 type tagRegex struct {
@@ -144,8 +162,10 @@ type model struct {
 	prefixPatterns []map[string]string
 	orgWords       map[string]bool
 	placeWords     map[string]bool
+	verbModels     verbModels
 
-	net *net
+	net        *net
+	chunkerNet *net
 }
 
 var (
@@ -249,11 +269,19 @@ func loadModel(gz []byte) (*model, error) {
 	m.prefixPatterns = raw.Two.PrefixPatterns
 	m.orgWords = setOf(raw.Two.OrgWords)
 	m.placeWords = setOf(raw.Two.PlaceWords)
+	m.verbModels = raw.Two.VerbModels
 
 	n, err := loadNet(raw.Net.Matches, raw.Net.Hooks, raw.Net.Always)
 	if err != nil {
 		return nil, err
 	}
 	m.net = n
+	if len(raw.ChunkerNet.Matches) > 0 {
+		cn, err := loadNet(raw.ChunkerNet.Matches, raw.ChunkerNet.Hooks, raw.ChunkerNet.Always)
+		if err != nil {
+			return nil, err
+		}
+		m.chunkerNet = cn
+	}
 	return m, nil
 }

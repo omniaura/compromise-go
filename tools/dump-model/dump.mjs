@@ -43,23 +43,66 @@ const reg = r => {
   return out
 }
 
+const buildNetOut = (ruleList) => {
+  const ms = ruleList.map(m => ({ ...m }))
+  const built = methods.one.buildNet(ms, world)
+  const idx = new Map(ms.map((m, i) => [m, i]))
+  return {
+    matches: ms.map(m => {
+      const o = {}
+      for (const [k, v] of Object.entries(m)) {
+        if (v === undefined) continue
+        if (k === 'regs' || k === 'notIf') o[k] = v.map(reg)
+        else o[k] = v
+      }
+      return o
+    }),
+    // Object.keys order is significant: getHooks() concatenates in this order.
+    hooks: Object.keys(built.hooks).map(k => [k, built.hooks[k].map(m => idx.get(m))]),
+    always: built.always.map(m => idx.get(m)),
+  }
+}
+
 // The post-tagger net, built exactly as postTagger() builds it.
-const matches = model.two.matches.map(m => ({ ...m }))
-const net = methods.one.buildNet(matches, world)
-const index = new Map(matches.map((m, i) => [m, i]))
-const netOut = {
-  matches: matches.map(m => {
-    const o = {}
-    for (const [k, v] of Object.entries(m)) {
-      if (v === undefined) continue
-      if (k === 'regs' || k === 'notIf') o[k] = v.map(reg)
-      else o[k] = v
-    }
-    return o
-  }),
-  // Object.keys order is significant: getHooks() concatenates in this order.
-  hooks: Object.keys(net.hooks).map(k => [k, net.hooks[k].map(m => index.get(m))]),
-  always: net.always.map(m => index.get(m)),
+const netOut = buildNetOut(model.two.matches)
+
+// Chunker matcher rules from compromise/src/3-three/chunker/compute/03-matcher.js.
+const chunkerRules = [
+  { match: '[that] #Determiner #Noun', group: 0, chunk: 'Pivot' },
+  { match: '#PastTense [that]', group: 0, chunk: 'Pivot' },
+  { match: '[so] #Determiner', group: 0, chunk: 'Pivot' },
+  { match: '#Copula #Adverb+? [#Adjective]', group: 0, chunk: 'Adjective' },
+  { match: '#Adjective and #Adjective', chunk: 'Adjective' },
+  { match: '#Adverb+ and #Adverb #Verb', chunk: 'Verb' },
+  { match: '#Gerund #Adjective$', chunk: 'Verb' },
+  { match: '#Gerund to #Verb', chunk: 'Verb' },
+  { match: '#PresentTense and #PresentTense', chunk: 'Verb' },
+  { match: '#Adverb #Negative', chunk: 'Verb' },
+  { match: '(want|wants|wanted) to #Infinitive', chunk: 'Verb' },
+  { match: '#Verb #Reflexive', chunk: 'Verb' },
+  { match: '#Verb [to] #Adverb? #Infinitive', group: 0, chunk: 'Verb' },
+  { match: '[#Preposition] #Gerund', group: 0, chunk: 'Verb' },
+  { match: '#Infinitive [that] <Noun>', group: 0, chunk: 'Verb' },
+  { match: '#Noun of #Determiner? #Noun', chunk: 'Noun' },
+  { match: '#Value+ #Adverb? #Adjective', chunk: 'Noun' },
+  { match: 'the [#Adjective] #Noun', chunk: 'Noun' },
+  { match: '#Singular in #Determiner? #Singular', chunk: 'Noun' },
+  { match: '#Plural [in] #Determiner? #Noun', group: 0, chunk: 'Pivot' },
+  { match: '#Noun and #Determiner? #Noun', notIf: '(#Possessive|#Pronoun)', chunk: 'Noun' },
+]
+const chunkerNetOut = buildNetOut(chunkerRules)
+
+const suffixModel = (m) => ({
+  ex: m.ex || {},
+  same: m.same || [],
+  fwd: m.fwd || {},
+  both: m.both || {},
+})
+const verbModels = {
+  fromPast: suffixModel(model.two.models.fromPast),
+  fromPresent: suffixModel(model.two.models.fromPresent),
+  fromGerund: suffixModel(model.two.models.fromGerund),
+  fromParticiple: suffixModel(model.two.models.fromParticiple),
 }
 
 const keys = obj => Object.keys(obj)
@@ -95,8 +138,10 @@ const out = {
     prefixPatterns: model.two.prefixPatterns,
     orgWords: keys(model.two.orgWords),
     placeWords: keys(model.two.placeWords),
+    verbModels,
   },
   net: netOut,
+  chunkerNet: chunkerNetOut,
 }
 
 process.stdout.write(JSON.stringify(out))

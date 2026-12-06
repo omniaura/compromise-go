@@ -29,7 +29,7 @@ func sortedCopy(s []string) []string {
 }
 
 type parityStats struct {
-	docs, docDiffs, terms, termDiffs, tagDiffs, tagOrderDiffs, valueDiffs, toNumberDiffs int
+	docs, docDiffs, terms, termDiffs, tagDiffs, tagOrderDiffs, valueDiffs, toNumberDiffs, verbDiffs int
 }
 
 // TestParity compares every term of every golden document with JS compromise:
@@ -105,12 +105,22 @@ func TestParity(t *testing.T) {
 				st.toNumberDiffs++
 				addEx(fmt.Sprintf("%q: toNumber %q, want %q", row.Text, nums, row.ToNumber))
 			}
+			gVerbs := doc.Verbs()
+			var gotVerbs []golden.Verb
+			for _, v := range gVerbs {
+				gotVerbs = append(gotVerbs, golden.Verb{Start: v.Start, End: v.End, Infinitive: v.Infinitive})
+			}
+			if !(len(gotVerbs) == 0 && len(row.Verbs) == 0) && !reflect.DeepEqual(gotVerbs, row.Verbs) {
+				diff = true
+				st.verbDiffs++
+				addEx(fmt.Sprintf("%q: verbs %v, want %v", row.Text, gotVerbs, row.Verbs))
+			}
 			if diff {
 				st.docDiffs++
 			}
 		}
-		summary := fmt.Sprintf("%s: docs=%d docs_with_diff=%d terms=%d term_field_diffs=%d tag_set_diffs=%d tag_order_only=%d values_diffs=%d tonumber_diffs=%d",
-			file, st.docs, st.docDiffs, st.terms, st.termDiffs, st.tagDiffs, st.tagOrderDiffs, st.valueDiffs, st.toNumberDiffs)
+		summary := fmt.Sprintf("%s: docs=%d docs_with_diff=%d terms=%d term_field_diffs=%d tag_set_diffs=%d tag_order_only=%d values_diffs=%d tonumber_diffs=%d verb_diffs=%d",
+			file, st.docs, st.docDiffs, st.terms, st.termDiffs, st.tagDiffs, st.tagOrderDiffs, st.valueDiffs, st.toNumberDiffs, st.verbDiffs)
 		if report {
 			t.Log(summary)
 			for _, e := range examples {
